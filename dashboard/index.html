@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mouse heart RNA-seq explorer</title>
+<meta name="claude:search" content="An interactive RNA-seq dashboard for mouse heart tissue from birth (P0) to adult. Pick a comparison, set fold-change and significance cutoffs, click genes on a volcano plot, and browse expression, a heatmap, PCA, library sizes, enriched pathways and a searchable results table. White page with a deep maroon header.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#191919);--ink:light-dark(#191919,#efefef);--mute:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#e2e2e2,#383838);--soft:light-dark(#f5f3f3,#242222);--band:light-dark(#5b0f1c,#3d0a13);--up:light-dark(#dc3c3d,#eb6263);--down:light-dark(#257de0,#338ced);--off:light-dark(#c9c9c9,#4a4a4a);--mid:light-dark(#efefef,#383838)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.w{max-width:1240px;margin:0 auto;padding:0 16px}
+h1,h2{text-wrap:balance;line-height:1.1;margin:0}h2{font-size:23px;margin-bottom:4px}p{margin:0}
+.sub{color:var(--mute);font-size:15px;max-width:68ch;margin-bottom:12px}
+.scroll{overflow-x:auto}
+button,input,select{font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 12px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--down);outline-offset:2px}
+svg{display:block;width:100%}svg text{fill:var(--ink);font-size:13px}svg .m{fill:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--band);color:#fff;padding:28px 0 24px}
+h1{font-size:clamp(30px,4.6vw,46px);font-weight:750;letter-spacing:-.015em;max-width:24ch}
+header p{max-width:66ch;margin-top:10px;color:#f3dcdf}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .w{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;padding-block:10px}
+.bar label,.bar fieldset{font-size:14px;color:var(--mute);border:0;padding:0;margin:0}
+.bar legend{padding:0}.bar select,.bar input{display:block;color:var(--ink)}
+.seg{display:flex}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:6px 0 0 6px;margin:0}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#msg{padding:14px 0;color:var(--mute)}
+@media(max-width:700px){.bar{position:static}}
+</style>
+<header><div class="w">
+<h1>After birth, the mouse heart stops dividing and turns up respiration</h1>
+<p>Bulk RNA-seq of mouse heart ventricle at birth (P0), day 4, day 7 and adulthood (AD), two replicates each. Every comparison is against P0.</p>
+</div></header>
+<div class="bar"><div class="w">
+<fieldset><legend>Compare with P0</legend><div class="seg" id="groups"></div></fieldset>
+<label>Adjusted p below<select id="alpha"><option>0.05</option><option>0.01</option><option>0.001</option></select></label>
+<label>Fold change at least<select id="fold"><option value="0">any</option><option value="0.585">1.5x</option><option value="1" selected>2x</option><option value="2">4x</option></select></label>
+<label>Find a gene<input id="find" list="syms" placeholder="e.g. Tnni1" autocomplete="off" spellcheck="false"></label>
+<datalist id="syms"></datalist>
+</div></div>
+<div class="w"><p id="msg" role="status">Loading 16,590 genes…</p></div>
+
+<style>
+.top{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:36px;padding-top:10px}
+#vol{position:relative;height:460px}#vol canvas{width:100%;height:100%;display:block;cursor:crosshair}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:15px;margin-bottom:6px}.key b{font-size:26px;font-variant-numeric:tabular-nums;margin-right:4px}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
+#tip{position:fixed;pointer-events:none;z-index:9;background:var(--ink);color:var(--bg);font-size:14px;line-height:1.35;padding:7px 10px;border-radius:5px;max-width:270px;display:none}
+#gname{font-size:32px;font-style:italic;font-weight:700}#gene table{width:100%;border-collapse:collapse;font-size:15px;margin-top:8px}
+#gene td,#gene th{padding:6px 4px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}#gene td:first-child,#gene th:first-child{text-align:left}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.quick button{font-style:italic}
+section{padding:36px 0 0}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}#vol{height:380px}}
+</style>
+<main class="w" id="main" hidden>
+<div class="top">
+<div><h2 id="vh"></h2><div class="key" id="counts"></div><div id="vol"><canvas id="cv" role="img" aria-label="Volcano plot of fold change against significance. The results table below lists the same genes."></canvas></div><p class="sub">Click any point to see that gene. Fold changes are unshrunken DESeq2 estimates.</p></div>
+<div id="gene"><h2 id="gname"></h2><p class="sub" id="gsub"></p><svg id="expr" height="250" role="img" aria-label="Normalized counts of the selected gene in each sample"></svg><table id="gtab"></table>
+<div class="quick" id="quick"></div></div>
+</div>
+
+<style>.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px}@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}.pw{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}</style>
+<section><h2 id="ph">Pathways</h2><p class="sub">Gene set enrichment (GSEA) on all tested genes, ranked by the DESeq2 statistic. Bars show the eight strongest sets each way with adjusted p below your cutoff.</p>
+<div class="pw"><select id="coll" aria-label="Gene set collection"><option value="REACTOME">Reactome</option><option value="WP">WikiPathways</option><option value="BIOCARTA">BioCarta</option><option value="">All curated sets</option></select></div>
+<svg id="path" role="img" aria-label="Normalized enrichment scores of the top pathways"></svg></section>
+
+<section><h2 id="hh"></h2><p class="sub">Each row is scaled to its own mean, so color shows relative expression, not abundance. Click a row to see that gene.</p><svg id="heat" role="img" aria-label="Heatmap of top genes by sample"></svg></section>
+
+<section class="two">
+<div><h2>Samples separate by age</h2><p class="sub">PCA of the 500 most variable genes. Replicates sit close together, a good sign for data quality.</p><svg id="pca" height="320" role="img" aria-label="PCA of the eight samples"></svg></div>
+<div><h2>P7 was sequenced less deeply</h2><p class="sub">Reads assigned to genes, in millions, before filtering. DESeq2 corrects for these differences.</p><svg id="lib" height="320" role="img" aria-label="Assigned reads per sample"></svg></div>
+</section>
+
+<style>
+#tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#tbl th,#tbl td{padding:0 8px;height:40px;text-align:right;border-bottom:1px solid var(--line)}
+#tbl th:first-child,#tbl td:first-child{text-align:left}#tbl th button{border:0;padding:0;font-weight:650;background:none}#tbl td button{border:0;background:none;padding:0;min-height:38px;font-style:italic;text-decoration:underline;text-underline-offset:3px}
+.pg{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}footer{margin-top:44px;background:var(--soft);padding:22px 0 30px;font-size:15px}footer p{max-width:78ch;margin-bottom:8px}
+</style>
+<section><h2>Genes passing your cutoffs</h2><div class="pg"><input id="q" placeholder="Filter by symbol or ID" aria-label="Filter the table" autocomplete="off"><button id="copy">Copy as CSV</button><span id="copied" role="status"></span></div>
+<div class="scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+<div class="pg"><button id="prev">Previous</button><span id="pg"></span><button id="next">Next</button></div></section>
+</main>
+<footer><div class="w"><p><b>Method.</b> STAR alignment to GRCm39, exon counts per gene, genes kept with at least 10 reads in 2 or more samples, DESeq2 Wald tests, fgsea with MSigDB mouse M2 sets.</p><p><b>Read with care.</b> Two replicates per age limits power for modest changes. This is whole tissue, so a shift can come from changing cell mix as well as regulation inside cells.</p></div></footer>
+<div id="tip"></div>
+<script>
+{
+const $=i=>document.getElementById(i),css=v=>getComputedStyle(document.body).getPropertyValue(v),NS='http://www.w3.org/2000/svg';
+const cl=(()=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});return v=>{const s=document.createElement('i');s.style.color=`var(${v})`;document.body.append(s);const k=getComputedStyle(s).color;s.remove();c.fillStyle=k;c.fillRect(0,0,1,1);return[...c.getImageData(0,0,1,1).data].slice(0,3)}})();
+const rgb=a=>`rgb(${a.map(Math.round).join()})`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const store={get(){try{return JSON.parse(localStorage.getItem('rnaseq'))||{}}catch{return{}}},set(o){try{localStorage.setItem('rnaseq',JSON.stringify(o))}catch{}}};
+const fmtP=p=>p==null?'n/a':p===0?'<1e-300':p<.001?p.toExponential(1):p.toFixed(3);
+const fmtN=n=>Math.round(n).toLocaleString('en-US');
+const fc=l=>{const f=2**Math.abs(l);return(f<10?f.toFixed(1):fmtN(f))+'x '+(l>=0?'higher':'lower')};
+let M,G,P,bySym,S={g:null,a:.05,f:1,sel:'Tnni1',coll:'REACTOME',q:'',sort:'p',dir:1,page:0},pts=[];
+const parse=t=>{const[h,...r]=t.trim().split('\n');const k=h.trim().split(',');return r.map(l=>{const v=l.trim().split(','),o={};k.forEach((c,i)=>o[c]=i&&c!=='symbol'?(v[i]===''||v[i]===undefined?null:+v[i]):v[i]);return o})};
+const load=async f=>{const r=await fetch(f);if(!r.ok)throw Error(`${f}: ${r.status}`);return r.text()};
+const pass=g=>g['p_'+S.g]!=null&&g['p_'+S.g]<S.a&&Math.abs(g['lfc_'+S.g])>=S.f;
+const tip=(e,h)=>{const t=$('tip');if(!h)return t.style.display='none';t.innerHTML=h;t.style.display='block';const w=t.offsetWidth,k=t.offsetHeight;t.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-w-6))+'px';t.style.top=(e.clientY+k+18>innerHeight?e.clientY-k-10:e.clientY+14)+'px'};
+const geneTip=g=>`<b><i>${esc(g.symbol)}</i></b><br>${fc(g['lfc_'+S.g])} in ${esc(S.g)}<br>adjusted p ${fmtP(g['p_'+S.g])}`;
+const T=(x,y,s,a='start',c='',x2='')=>`<text x="${x}" y="${y}" text-anchor="${a}" class="${c}" ${x2}>${esc(s)}</text>`;
+const wide=e=>e.clientWidth||600;
+function hov(svg){svg.onpointermove=e=>{const t=e.target.closest('[data-t]');tip(e,t&&esc(t.dataset.t).replace(/\n/g,'<br>'))};svg.onpointerleave=()=>tip()}
+
+function volcano(){
+ const c=$('cv'),W=c.clientWidth,H=c.clientHeight,d=devicePixelRatio||1;c.width=W*d;c.height=H*d;const x=c.getContext('2d');x.scale(d,d);
+ const L=46,R=10,Tp=12,B=42,lk='lfc_'+S.g,pk='p_'+S.g,ls=G.filter(g=>g[pk]!=null);
+ const xm=Math.min(12,Math.max(...ls.map(g=>Math.abs(g[lk])))*1.05),yv=g=>-Math.log10(Math.max(g[pk],1e-300)),ym=Math.max(...ls.map(yv))*1.06;
+ const X=v=>L+(Math.max(-xm,Math.min(xm,v))+xm)/(2*xm)*(W-L-R),Y=v=>H-B-Math.sqrt(v/ym)*(H-B-Tp);
+ const ink=rgb(cl('--ink')),mute=rgb(cl('--mute')),line=rgb(cl('--line')),off=rgb(cl('--off')),up=rgb(cl('--up')),dn=rgb(cl('--down')),bg=rgb(cl('--bg'));
+ x.font='13px system-ui,sans-serif';x.strokeStyle=line;x.fillStyle=mute;x.lineWidth=1;x.textAlign='right';
+ for(const t of[0,2,10,30,60,100,150,200,250,300].filter(t=>t<=ym)){x.beginPath();x.moveTo(L,Y(t));x.lineTo(W-R,Y(t));x.stroke();x.fillText(t,L-7,Y(t)+4)}
+ x.textAlign='center';const st=xm>6?4:2;for(let t=-Math.floor(xm/st)*st;t<=xm;t+=st)x.fillText(t>0?'+'+t:t,X(t),H-B+18);
+ x.fillText('log2 fold change vs P0',(L+W-R)/2,H-6);x.save();x.translate(12,(H-B)/2);x.rotate(-Math.PI/2);x.fillText('-log10 adjusted p (square-root scale)',0,0);x.restore();
+ pts=ls.map(g=>({g,x:X(g[lk]),y:Y(yv(g)),k:pass(g)}));
+ x.globalAlpha=.5;for(const p of pts)if(!p.k){x.fillStyle=off;x.fillRect(p.x-1.2,p.y-1.2,2.4,2.4)}
+ x.globalAlpha=.62;for(const p of pts)if(p.k){x.fillStyle=p.g[lk]>0?up:dn;x.beginPath();x.arc(p.x,p.y,2.5,0,7);x.fill()}
+ x.globalAlpha=1;x.font='italic 600 13px system-ui,sans-serif';const boxes=[];
+ const lab=(p,force)=>{const w=x.measureText(p.g.symbol).width,rt=p.x+w+14<W-R,b=[rt?p.x+7:p.x-7-w,p.y-8,w,16];if(!force&&boxes.some(q=>b[0]<q[0]+q[2]+4&&q[0]<b[0]+b[2]+4&&b[1]<q[1]+q[3]&&q[1]<b[1]+b[3]))return;boxes.push(b);x.textAlign='left';x.lineWidth=3.5;x.strokeStyle=bg;x.strokeText(p.g.symbol,b[0],p.y+4);x.fillStyle=ink;x.fillText(p.g.symbol,b[0],p.y+4)};
+ const s=pts.find(p=>p.g===bySym.get(S.sel.toLowerCase()));if(s){x.beginPath();x.arc(s.x,s.y,6.5,0,7);x.lineWidth=2.5;x.strokeStyle=ink;x.stroke();lab(s,1)}
+ const k=pts.filter(p=>p.k&&!/^(Gm\d|.*Rik$)/.test(p.g.symbol)).sort((a,b)=>a.y-b.y);for(const sg of[1,-1])k.filter(p=>p.g[lk]*sg>0).slice(0,7).forEach(p=>lab(p));
+}
+const near=e=>{const r=$('cv').getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let b=null,m=e.pointerType==='touch'?600:200;for(const p of pts){const d=(p.x-x)**2+(p.y-y)**2-(p.k?8:0);if(d<m){m=d;b=p}}return b};
+
+function gene(){
+ const g=bySym.get(S.sel.toLowerCase());$('gname').textContent=g.symbol;$('gsub').textContent=`${g.gene}. Normalized counts, log scale. The line joins group means.`;
+ const s=$('expr'),W=wide(s),H=250,L=58,B=30,sm=M.samples,v=sm.map(a=>g[a.name]+1),lo=Math.floor(Math.log10(Math.min(...v))),hi=Math.max(lo+1,Math.ceil(Math.log10(Math.max(...v)))),Y=n=>H-B-(Math.log10(n)-lo)/(hi-lo)*(H-B-14),X=i=>L+(i+.5)*(W-L-8)/M.groups.length;
+ let h='';for(let t=lo;t<=hi;t++)h+=`<line x1="${L}" x2="${W}" y1="${Y(10**t)}" y2="${Y(10**t)}" stroke="var(--line)"/>`+T(L-8,Y(10**t)+4,fmtN(10**t),'end','m');
+ const mean=M.groups.map(q=>{const a=sm.filter(z=>z.group===q).map(z=>g[z.name]);return a.reduce((m,n)=>m+n,0)/a.length});
+ h+=`<polyline fill="none" stroke="var(--mute)" stroke-width="2" points="${mean.map((m,i)=>X(i)+','+Y(m+1)).join(' ')}"/>`;
+ M.groups.forEach((q,i)=>{h+=T(X(i),H-8,q,'middle');sm.filter(z=>z.group===q).forEach((z,j)=>h+=`<circle cx="${X(i)+(j?6:-6)}" cy="${Y(g[z.name]+1)}" r="6" fill="${q===S.g?(g['lfc_'+q]>0?'var(--up)':'var(--down)'):'var(--ink)'}" stroke="var(--bg)" stroke-width="2" data-t="${esc(z.name)}\n${fmtN(g[z.name])} normalized counts"/>`)});
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.innerHTML=h;
+ $('gtab').innerHTML='<tr><th>Versus P0</th><th>Change</th><th>Adjusted p</th></tr>'+M.tested.map(q=>`<tr><td>${esc(q)}</td><td>${fc(g['lfc_'+q])}</td><td>${fmtP(g['p_'+q])}</td></tr>`).join('');
+}
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+function heat(){
+ const lk='lfc_'+S.g,k=G.filter(g=>pass(g)&&!/^(Gm\d|.*Rik$)/.test(g.symbol)).sort((a,b)=>a['p_'+S.g]-b['p_'+S.g]);
+ const rows=[...k.filter(g=>g[lk]>0).slice(0,15),...k.filter(g=>g[lk]<0).slice(0,15)];$('hh').textContent=rows.length?`Top changed genes in ${S.g}, across every sample`:'No genes pass these cutoffs';
+ const s=$('heat'),W=wide(s),L=92,h=22,top=24,n=M.samples.length,cw=(W-L)/n,H=top+rows.length*h+42,up=cl('--up'),dn=cl('--down'),mid=cl('--mid');
+ let o=M.samples.map((z,i)=>T(L+(i+.5)*cw,15,cw<62?z.name.replace('rep','.'):z.name,'middle','m',cw<44?'style="font-size:11px"':'')).join('');
+ rows.forEach((g,r)=>{const v=M.samples.map(z=>Math.log2(g[z.name]+1)),m=v.reduce((a,b)=>a+b)/n,sd=Math.sqrt(v.reduce((a,b)=>a+(b-m)**2,0)/(n-1))||1;
+  o+=`<g data-g="${esc(g.symbol)}" style="cursor:pointer">`+T(L-8,top+r*h+16,g.symbol,'end','','font-style="italic"')+v.map((q,i)=>{const z=(q-m)/sd;return`<rect x="${L+i*cw}" y="${top+r*h}" width="${cw-1}" height="${h-1}" fill="${rgb(mix(mid,z>0?up:dn,Math.min(1,Math.abs(z)/2)))}" data-t="${esc(g.symbol)}, ${esc(M.samples[i].name)}\n${fmtN(g[M.samples[i].name])} normalized counts\nz-score ${z.toFixed(1)}"/>`}).join('')+'</g>'});
+ if(rows.length){const y=H-14;o+=T(L,y,'Below mean','start','m')+[-2,-1,0,1,2].map((z,i)=>`<rect x="${L+82+i*22}" y="${y-12}" width="21" height="14" fill="${rgb(mix(mid,z>0?up:dn,Math.abs(z)/2))}"/>`).join('')+T(L+198,y,'Above','start','m')}
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.setAttribute('height',H);s.innerHTML=o;
+}
+function paths(){
+ const nk='nes_'+S.g,pk='p_'+S.g,k=P.filter(p=>p[pk]!=null&&p[pk]<S.a&&(!S.coll||p.pathway.startsWith(S.coll+'_'))),u=k.filter(p=>p[nk]>0).sort((a,b)=>b[nk]-a[nk]).slice(0,8),d=k.filter(p=>p[nk]<0).sort((a,b)=>a[nk]-b[nk]).slice(0,8).reverse(),r=[...u,...d];
+ const s=$('path'),W=wide(s),nar=W<640,lw=nar?0:W*.46,rh=nar?46:28,H=r.length?r.length*rh+34:50,mx=3,c=lw+(W-lw)/2,sc=(W-lw)/2/mx*.86;
+ const nm=p=>{let t=p.pathway.replace(S.coll?S.coll+'_':'','').replace(/_/g,' ').toLowerCase();t=t[0].toUpperCase()+t.slice(1);t=t.replace(/\b(rna|dna|tca|atp|rrna|mrna|atr|nmd|ejc|g1|g2|sars|cov)\b/gi,m=>m.toUpperCase()).replace(/\bcomplex i\b/gi,'Complex I').replace(/RRNA/g,'rRNA').replace(/MRNA/g,'mRNA');const m=Math.floor((nar?W:lw)/7.2);return t.length>m?t.slice(0,m-1)+'…':t};
+ $('ph').textContent=`${k.length} pathways shift in ${S.g}`+(k.length>16?', these the most':'');
+ let o=r.length?'':T(0,24,'No gene sets pass this cutoff. Try a looser adjusted p or another collection.');
+ r.forEach((p,i)=>{const y=i*rh,by=nar?y+20:y+4,w=Math.abs(p[nk])*sc,up=p[nk]>0;o+=`<g data-t="${esc(p.pathway)}\nEnrichment score ${p[nk]}\nadjusted p ${fmtP(p[pk])}, ${p.size} genes"><rect x="0" y="${y}" width="${W}" height="${rh}" fill="transparent"/>`+(nar?T(0,y+14,nm(p)):T(lw-10,y+19,nm(p),'end'))+`<rect x="${up?c:c-w}" y="${by}" width="${w}" height="20" rx="3" fill="var(--${up?'up':'down'})"/>`+T(up?c+w+6:c-w-6,by+15,(up?'+':'')+p[nk].toFixed(1),up?'start':'end','m')+'</g>'});
+ if(r.length)o=(nar?`<rect x="${c-.5}" width="1" height="${H-26}" fill="var(--line)"/>`:'')+o+`<line stroke-opacity="${nar?0:1}" x1="${c}" x2="${c}" y1="0" y2="${H-26}" stroke="var(--ink)"/>`+T(c-8,H-8,'Lower than P0','end','m')+T(c+8,H-8,'Higher than P0','start','m');
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.setAttribute('height',H);s.innerHTML=o;
+}
+function qc(){
+ let s=$('pca'),W=wide(s),H=320,L=46,B=40,sm=M.samples,a=sm.map(z=>z.pc[0]),b=sm.map(z=>z.pc[1]),e=(v,p)=>{const l=Math.min(...v),h=Math.max(...v);return[l-(h-l)*p,h+(h-l)*p]},[x0,x1]=e(a,.14),[y0,y1]=e(b,.18),X=v=>L+(v-x0)/(x1-x0)*(W-L-8),Y=v=>H-B-(v-y0)/(y1-y0)*(H-B-8);
+ let o=`<rect x="${L}" y="8" width="${W-L-8}" height="${H-B-8}" fill="none" stroke="var(--line)"/>`+T((L+W)/2,H-10,`PC1, ${(M.pca_explained[0]*100).toFixed(0)}% of variance`,'middle','m')+T(0,0,`PC2, ${(M.pca_explained[1]*100).toFixed(0)}%`,'middle','m',`transform="translate(26,${(H-B)/2}) rotate(-90)"`);
+ sm.forEach(z=>o+=`<circle cx="${X(z.pc[0])}" cy="${Y(z.pc[1])}" r="7" fill="var(--down)" stroke="var(--bg)" stroke-width="2" data-t="${esc(z.name)}"/>`);
+ M.groups.forEach(q=>{const z=sm.filter(k=>k.group===q),mx=z.reduce((m,k)=>m+X(k.pc[0]),0)/z.length,my=Math.min(...z.map(k=>Y(k.pc[1])));o+=T(mx,my-14,q,'middle','','font-weight="700"')});
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.innerHTML=o;
+ s=$('lib');W=wide(s);const mr=Math.max(...sm.map(z=>z.reads)),r=(H-10)/sm.length;
+ o=sm.map((z,i)=>{const w=z.reads/mr*(W-130);return`<g data-t="${esc(z.name)}\n${fmtN(z.reads)} reads\n${fmtN(z.detected)} genes detected">`+T(0,i*r+r/2+4,z.name)+`<rect x="66" y="${i*r+6}" width="${w}" height="${r-12}" rx="3" fill="var(--down)"/>`+T(74+w,i*r+r/2+4,(z.reads/1e6).toFixed(1)+' M','start','m')+'</g>'}).join('');
+ s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.innerHTML=o;
+}
+const cols=[['symbol','Gene'],['mean','Mean count'],['lfc','log2 fold change'],['p','Adjusted p']],val=(g,c)=>c==='lfc'||c==='p'?g[c+'_'+S.g]:g[c];
+const list=()=>{const q=S.q.toLowerCase();return G.filter(g=>pass(g)&&(!q||g.symbol.toLowerCase().includes(q)||g.gene.toLowerCase().includes(q))).sort((a,b)=>{const x=val(a,S.sort),y=val(b,S.sort);return(x<y?-1:x>y?1:0)*S.dir})};
+function table(){
+ const l=list(),n=15,pg=Math.max(1,Math.ceil(l.length/n));S.page=Math.min(S.page,pg-1);
+ $('tbl').tHead.innerHTML='<tr>'+cols.map(([k,t])=>`<th aria-sort="${S.sort===k?S.dir>0?'ascending':'descending':'none'}"><button data-s="${k}">${t}${S.sort===k?S.dir>0?' ↑':' ↓':''}</button></th>`).join('')+'</tr>';
+ $('tbl').tBodies[0].innerHTML=l.slice(S.page*n,S.page*n+n).map(g=>`<tr><td><button data-g="${esc(g.symbol)}">${esc(g.symbol)}</button></td><td>${fmtN(g.mean)}</td><td>${g['lfc_'+S.g].toFixed(2)}</td><td>${fmtP(g['p_'+S.g])}</td></tr>`).join('')||'<tr><td colspan="4">No genes match.</td></tr>';
+ $('pg').textContent=`Page ${S.page+1} of ${pg}, ${fmtN(l.length)} genes`;$('prev').disabled=!S.page;$('next').disabled=S.page>=pg-1;
+}
+function all(){
+ [...$('groups').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===S.g));const k=G.filter(pass),u=k.filter(g=>g['lfc_'+S.g]>0).length;
+ $('vh').textContent=`${fmtN(k.length)} genes change by ${S.g==='AD'?'adulthood':'day '+S.g.slice(1)}`;
+ $('counts').innerHTML=`<span><i class="dot" style="background:var(--up)"></i><b>${fmtN(u)}</b>higher than P0</span><span><i class="dot" style="background:var(--down)"></i><b>${fmtN(k.length-u)}</b>lower than P0</span>`;
+ volcano();gene();heat();paths();qc();table();const{g,a,f,sel,coll}=S;store.set({g,a,f,sel,coll});
+}
+const pick=s=>{if(!bySym.has(s.toLowerCase()))return false;S.sel=bySym.get(s.toLowerCase()).symbol;gene();volcano();store.set({g:S.g,a:S.a,f:S.f,sel:S.sel,coll:S.coll});return true};
+Promise.all(['meta.json','genes.csv','pathways.csv'].map(load)).then(([m,g,p])=>{
+ M=JSON.parse(m);M.tested=M.groups.filter(q=>q!==M.reference);G=parse(g);P=parse(p);bySym=new Map();for(const q of G){const k=q.symbol.toLowerCase();if(!bySym.has(k))bySym.set(k,q)}
+ S.g=M.tested.at(-1);const o=store.get();for(const k of['g','a','f','sel','coll'])if(o[k]!=null)S[k]=o[k];if(!M.tested.includes(S.g))S.g=M.tested.at(-1);if(!bySym.has(String(S.sel).toLowerCase()))S.sel=G[0].symbol;
+ $('alpha').value=S.a;$('fold').value=S.f;$('coll').value=S.coll;
+ $('groups').innerHTML=M.tested.map(q=>`<button data-k="${esc(q)}">${esc(q)}</button>`).join('');
+ $('quick').innerHTML=['Tnni1','Tnni3','Top2a','Mki67','Myh7','Myh6'].filter(q=>bySym.has(q.toLowerCase())).map(q=>`<button data-g="${q}">${q}</button>`).join('');
+ $('msg').hidden=true;$('main').hidden=false;all();
+ $('groups').onclick=e=>{if(e.target.dataset.k){S.g=e.target.dataset.k;S.page=0;all()}};
+ $('alpha').onchange=e=>{S.a=+e.target.value;S.page=0;all()};$('fold').onchange=e=>{S.f=+e.target.value;S.page=0;all()};$('coll').onchange=e=>{S.coll=e.target.value;paths();store.set({g:S.g,a:S.a,f:S.f,sel:S.sel,coll:S.coll})};
+ $('find').oninput=e=>{const q=e.target.value.trim().toLowerCase();const hit=q.length>1?G.filter(z=>z.symbol.toLowerCase().startsWith(q)).slice(0,12):[];$('syms').innerHTML=hit.map(z=>`<option value="${esc(z.symbol)}">`).join('');e.target.setCustomValidity('');if(q)pick(q)};
+ $('find').onchange=e=>{const q=e.target.value.trim();if(q&&!pick(q)){e.target.setCustomValidity('Not among the tested genes');e.target.reportValidity()}};
+ const cv=$('cv');cv.onpointermove=e=>{const p=near(e);tip(e,p&&geneTip(p.g))};cv.onpointerleave=()=>tip();cv.onclick=e=>{const p=near(e);if(p){S.sel=p.g.symbol;pick(S.sel)}};
+ ['expr','heat','path','pca','lib'].forEach(i=>hov($(i)));
+ $('main').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(b&&pick(b.dataset.g)&&!e.target.closest('#gene'))$('gene').scrollIntoView({block:'center'})});
+ $('tbl').tHead.onclick=e=>{const k=e.target.dataset.s;if(k){S.dir=S.sort===k?-S.dir:k==='mean'?-1:1;S.sort=k;S.page=0;table();$('tbl').querySelector(`[data-s=${k}]`).focus()}};
+ $('q').oninput=e=>{S.q=e.target.value.trim();S.page=0;table()};$('prev').onclick=()=>{S.page--;table()};$('next').onclick=()=>{S.page++;table()};
+ $('copy').onclick=async()=>{const l=list();try{await navigator.clipboard.writeText('gene,symbol,mean,log2FoldChange,padj\n'+l.map(z=>[z.gene,z.symbol,z.mean,z['lfc_'+S.g],z['p_'+S.g]].join()).join('\n'));$('copied').textContent=`Copied ${fmtN(l.length)} genes`}catch{$('copied').textContent='The browser blocked copying'}};
+ let w=innerWidth;const ro=new ResizeObserver(()=>{if(innerWidth!==w||ro.f===undefined){w=innerWidth;ro.f=1;all()}});ro.observe($('main'));
+ const mo=new MutationObserver(all);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:dark)').addEventListener('change',all);
+}).catch(e=>{$('msg').textContent=location.protocol==='file:'?'Browsers block data loading from a double-clicked file. In this folder run "python -m http.server" and open http://localhost:8000.':'The data did not load ('+e.message+'). Reload to try again.'});
+}
+</script>
+</body>
+</html>

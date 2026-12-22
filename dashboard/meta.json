@@ -1,0 +1,97 @@
+{
+ "reference": "P0",
+ "groups": [
+  "P0",
+  "P4",
+  "P7",
+  "AD"
+ ],
+ "genes_total": 57180,
+ "genes_tested": 16590,
+ "pca_explained": [
+  0.8583,
+  0.0869
+ ],
+ "samples": [
+  {
+   "name": "P0rep1",
+   "group": "P0",
+   "reads": 16006621,
+   "detected": 25613,
+   "pc": [
+    -23.58,
+    13.32
+   ]
+  },
+  {
+   "name": "P0rep2",
+   "group": "P0",
+   "reads": 18120924,
+   "detected": 26469,
+   "pc": [
+    -24.27,
+    11.95
+   ]
+  },
+  {
+   "name": "P4rep1",
+   "group": "P4",
+   "reads": 16061847,
+   "detected": 25314,
+   "pc": [
+    -18.11,
+    -6.14
+   ]
+  },
+  {
+   "name": "P4rep2",
+   "group": "P4",
+   "reads": 17723647,
+   "detected": 25891,
+   "pc": [
+    -20.34,
+    -2.25
+   ]
+  },
+  {
+   "name": "P7rep1",
+   "group": "P7",
+   "reads": 11426766,
+   "detected": 24046,
+   "pc": [
+    -2.98,
+    -12.73
+   ]
+  },
+  {
+   "name": "P7rep2",
+   "group": "P7",
+   "reads": 11488770,
+   "detected": 24403,
+   "pc": [
+    -7.26,
+    -10.96
+   ]
+  },
+  {
+   "name": "ADrep1",
+   "group": "AD",
+   "reads": 17744426,
+   "detected": 23593,
+   "pc": [
+    47.88,
+    2.9
+   ]
+  },
+  {
+   "name": "ADrep2",
+   "group": "AD",
+   "reads": 16054884,
+   "detected": 22809,
+   "pc": [
+    48.66,
+    3.92
+   ]
+  }
+ ]
+}

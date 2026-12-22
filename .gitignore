@@ -1,0 +1,8 @@
+results/
+samples/
+.snakemake/
+__pycache__/
+.pytest_cache/
+.Rproj.user/
+.Rhistory
+.DS_Store

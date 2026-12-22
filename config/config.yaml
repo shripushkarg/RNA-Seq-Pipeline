@@ -1,0 +1,24 @@
+# Everything you need to change for a new dataset lives here and in samples.tsv.
+samples: config/samples.tsv      # sample, condition, r1, r2
+outdir: results
+reference_condition: P0          # every other condition is compared with this one
+
+genome:
+  # A URL (downloaded once) or a local path, .gz or plain.
+  fasta: https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M34/GRCm39.primary_assembly.genome.fa.gz
+  gtf: https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M34/gencode.vM34.primary_assembly.annotation.gtf.gz
+
+star:
+  sjdb_overhang: 100             # read length - 1
+  sa_index_nbases: 14            # lower for small genomes: min(14, log2(length)/2 - 1)
+
+featurecounts:
+  strandedness: 0                # 0 unstranded, 1 forward, 2 reverse
+
+filter:
+  min_count: 10
+  min_samples: 2                 # size of the smallest group
+
+alpha: 0.05
+gene_sets: resources/m2.all.v2023.2.Mm.symbols.gmt
+gene_set_min_size: 15

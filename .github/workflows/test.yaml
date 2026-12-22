@@ -1,0 +1,31 @@
+name: test
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  simulated-data:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          channels: conda-forge,bioconda
+          channel-priority: strict
+      - run: conda install -y "snakemake>=8" pandas numpy pytest
+      - run: pytest tests
+      - run: python tests/make_toy_data.py toy
+      - run: snakemake -s workflow/Snakefile --configfile toy/config.yaml --cores 2 --software-deployment-method conda
+      - name: The 10 changed genes rank first
+        run: |
+          python - <<'EOF'
+          import pandas as pd
+          top = pd.read_csv("toy/results/deseq2/B_vs_A.csv").head(10)
+          assert set(top["gene"]) == {f"G{i:02d}" for i in range(1, 11)}, top
+          assert (top["log2FoldChange"] > 1).all()
+          EOF

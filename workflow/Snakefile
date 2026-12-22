@@ -1,0 +1,239 @@
+"""Bulk RNA-seq: paired FASTQ -> QC -> STAR -> featureCounts -> DESeq2 -> GSEA."""
+import pandas as pd
+from snakemake.utils import min_version
+
+min_version("8.0")
+
+configfile: "config/config.yaml"
+
+samples = pd.read_csv(config["samples"], sep="\t", dtype=str).set_index("sample", drop=False)
+if samples.index.duplicated().any():
+    raise ValueError("sample names must be unique")
+
+OUT = config["outdir"]
+REF = config["reference_condition"]
+SAMPLES = samples.index.tolist()
+GROUPS = [c for c in samples["condition"].unique() if c != REF]
+if REF not in set(samples["condition"]):
+    raise ValueError(f"reference_condition '{REF}' is not in {config['samples']}")
+
+
+wildcard_constraints:
+    sample="|".join(SAMPLES),
+    group="|".join(GROUPS),
+
+
+rule all:
+    input:
+        f"{OUT}/multiqc/multiqc_report.html",
+        expand(f"{OUT}/gsea/{{group}}_vs_{REF}.csv", group=GROUPS),
+
+
+rule reference:
+    output:
+        fasta=f"{OUT}/reference/genome.fa",
+        gtf=f"{OUT}/reference/annotation.gtf",
+    params:
+        fasta=config["genome"]["fasta"],
+        gtf=config["genome"]["gtf"],
+    log:
+        f"{OUT}/logs/reference.log",
+    shell:
+        """
+        exec 2> {log}
+        get() {{
+            case "$1" in http*|ftp*) curl -fsSL --retry 3 "$1" ;; *) cat "$1" ;; esac
+        }}
+        unzip_if_needed() {{ case "$1" in *.gz) gunzip -c ;; *) cat ;; esac }}
+        get "{params.fasta}" | unzip_if_needed "{params.fasta}" > {output.fasta}
+        get "{params.gtf}" | unzip_if_needed "{params.gtf}" > {output.gtf}
+        """
+
+
+rule fastp:
+    input:
+        r1=lambda w: samples.at[w.sample, "r1"],
+        r2=lambda w: samples.at[w.sample, "r2"],
+    output:
+        r1=temp(f"{OUT}/trimmed/{{sample}}_R1.fastq.gz"),
+        r2=temp(f"{OUT}/trimmed/{{sample}}_R2.fastq.gz"),
+        json=f"{OUT}/fastp/{{sample}}.fastp.json",
+        html=f"{OUT}/fastp/{{sample}}.fastp.html",
+    threads: 4
+    log:
+        f"{OUT}/logs/fastp/{{sample}}.log",
+    conda:
+        "envs/align.yaml"
+    shell:
+        "fastp -w {threads} -i {input.r1} -I {input.r2} -o {output.r1} -O {output.r2} "
+        "--detect_adapter_for_pe --length_required 36 -j {output.json} -h {output.html} 2> {log}"
+
+
+rule star_index:
+    input:
+        fasta=rules.reference.output.fasta,
+        gtf=rules.reference.output.gtf,
+    output:
+        directory(f"{OUT}/star_index"),
+    params:
+        overhang=config["star"]["sjdb_overhang"],
+        nbases=config["star"]["sa_index_nbases"],
+    threads: 8
+    resources:
+        mem_mb=40000,
+    log:
+        f"{OUT}/logs/star_index.log",
+    conda:
+        "envs/align.yaml"
+    shell:
+        "STAR --runMode genomeGenerate --runThreadN {threads} --genomeDir {output} "
+        "--genomeFastaFiles {input.fasta} --sjdbGTFfile {input.gtf} --sjdbOverhang {params.overhang} "
+        "--genomeSAindexNbases {params.nbases} --outFileNamePrefix {output}/ > {log} 2>&1"
+
+
+rule star_align:
+    input:
+        r1=rules.fastp.output.r1,
+        r2=rules.fastp.output.r2,
+        index=rules.star_index.output,
+    output:
+        bam=f"{OUT}/star/{{sample}}.Aligned.sortedByCoord.out.bam",
+        log=f"{OUT}/star/{{sample}}.Log.final.out",
+    params:
+        prefix=f"{OUT}/star/{{sample}}.",
+    threads: 8
+    resources:
+        mem_mb=40000,
+    log:
+        f"{OUT}/logs/star/{{sample}}.log",
+    conda:
+        "envs/align.yaml"
+    shell:
+        "STAR --runThreadN {threads} --genomeDir {input.index} --readFilesIn {input.r1} {input.r2} "
+        "--readFilesCommand zcat --outSAMtype BAM SortedByCoordinate "
+        "--outFileNamePrefix {params.prefix} > {log} 2>&1"
+
+
+rule flagstat:
+    input:
+        rules.star_align.output.bam,
+    output:
+        f"{OUT}/flagstat/{{sample}}.flagstat.txt",
+    conda:
+        "envs/align.yaml"
+    shell:
+        "samtools flagstat {input} > {output}"
+
+
+rule featurecounts:
+    input:
+        bam=rules.star_align.output.bam,
+        gtf=rules.reference.output.gtf,
+    output:
+        counts=f"{OUT}/featurecounts/{{sample}}.txt",
+        summary=f"{OUT}/featurecounts/{{sample}}.txt.summary",
+    params:
+        strand=config["featurecounts"]["strandedness"],
+    threads: 4
+    log:
+        f"{OUT}/logs/featurecounts/{{sample}}.log",
+    conda:
+        "envs/align.yaml"
+    shell:
+        "featureCounts -T {threads} -p --countReadPairs -s {params.strand} -t exon -g gene_id "
+        "-a {input.gtf} -o {output.counts} {input.bam} 2> {log}"
+
+
+rule multiqc:
+    input:
+        expand(rules.fastp.output.json, sample=SAMPLES),
+        expand(rules.star_align.output.log, sample=SAMPLES),
+        expand(rules.flagstat.output, sample=SAMPLES),
+        expand(rules.featurecounts.output.summary, sample=SAMPLES),
+    output:
+        f"{OUT}/multiqc/multiqc_report.html",
+    log:
+        f"{OUT}/logs/multiqc.log",
+    conda:
+        "envs/multiqc.yaml"
+    shell:
+        "multiqc --force -o $(dirname {output}) -n $(basename {output}) {input} 2> {log}"
+
+
+rule merge_counts:
+    input:
+        expand(rules.featurecounts.output.counts, sample=SAMPLES),
+    output:
+        f"{OUT}/counts/counts.csv",
+    params:
+        script=workflow.source_path("scripts/merge_counts.py"),
+        samples=SAMPLES,
+    shell:
+        "python {params.script} -i {input} -s {params.samples} -o {output}"
+
+
+rule filter_counts:
+    input:
+        rules.merge_counts.output,
+    output:
+        f"{OUT}/counts/counts_filtered.csv",
+    params:
+        script=workflow.source_path("scripts/filter_counts.py"),
+        min_count=config["filter"]["min_count"],
+        min_samples=config["filter"]["min_samples"],
+    shell:
+        "python {params.script} -i {input} -o {output} "
+        "--min-count {params.min_count} --min-samples {params.min_samples}"
+
+
+rule gene_names:
+    input:
+        rules.reference.output.gtf,
+    output:
+        f"{OUT}/reference/id2gene.tsv",
+    params:
+        script=workflow.source_path("scripts/parse_gtf.py"),
+    shell:
+        "python {params.script} -i {input} -o {output}"
+
+
+rule deseq2:
+    input:
+        counts=rules.filter_counts.output,
+        names=rules.gene_names.output,
+        samples=config["samples"],
+    output:
+        expand(f"{OUT}/deseq2/{{group}}_vs_{REF}.csv", group=GROUPS),
+        f"{OUT}/deseq2/vst.csv",
+        f"{OUT}/deseq2/normalized_counts.csv",
+        f"{OUT}/deseq2/sessionInfo.txt",
+    params:
+        script=workflow.source_path("scripts/deseq2.R"),
+        outdir=f"{OUT}/deseq2",
+        ref=REF,
+        alpha=config["alpha"],
+    log:
+        f"{OUT}/logs/deseq2.log",
+    conda:
+        "envs/r.yaml"
+    shell:
+        "Rscript {params.script} --counts {input.counts} --samples {input.samples} "
+        "--gene-names {input.names} --reference {params.ref} --alpha {params.alpha} "
+        "--outdir {params.outdir} 2> {log}"
+
+
+rule gsea:
+    input:
+        de=f"{OUT}/deseq2/{{group}}_vs_{REF}.csv",
+        gmt=config["gene_sets"],
+    output:
+        f"{OUT}/gsea/{{group}}_vs_{REF}.csv",
+    params:
+        script=workflow.source_path("scripts/gsea.R"),
+        min_size=config.get("gene_set_min_size", 15),
+    log:
+        f"{OUT}/logs/gsea/{{group}}.log",
+    conda:
+        "envs/r.yaml"
+    shell:
+        "Rscript {params.script} --de {input.de} --gmt {input.gmt} --min-size {params.min_size} --output {output} 2> {log}"

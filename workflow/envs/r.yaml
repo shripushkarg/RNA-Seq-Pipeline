@@ -1,0 +1,9 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.4
+  - r-optparse
+  - bioconductor-deseq2=1.46
+  - bioconductor-apeglm=1.28
+  - bioconductor-fgsea=1.32
